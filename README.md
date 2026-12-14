@@ -182,7 +182,7 @@ XOR = 0xAA ^ 0x55 ^ angleH ^ angleL;
 
 ```
 main.c
-├─ PD 区   #define ADC_FULL_SCALE / ANGLE_MAX / SEND_PERIOD_MS
+├─ PD 区   static const ADC_FULL_SCALE / ANGLE_MAX / SEND_PERIOD_MS
 ├─ 0 区    s_tx_buf[5] + Uart_SendAngle()   ← 组帧 + 发送
 ├─ 2 区    ADC 校准 + 启动
 └─ 3 区    20ms 时间戳轮询：读 ADC → 映射 → 发送
@@ -192,7 +192,7 @@ main.c
 
 ```
 main.c
-├─ PD 区   #define SERVO_CCR_MIN / SERVO_CCR_MAX / ANGLE_MAX
+├─ PD 区   static const SERVO_CCR_MIN / SERVO_CCR_MAX / ANGLE_MAX
 ├─ 0 区    s_rx_byte / s_frame[5] / s_idx
 │          g_target_angle（volatile）/ g_new_frame（volatile）
 │          Servo_SetAngle()                ← 角度 → CCR → 写寄存器
