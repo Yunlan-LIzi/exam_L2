@@ -35,8 +35,6 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-/* ===== 任务二（下位机 / slave）参数：原宏定义改为普通变量 ===== */
-
 /* 舵机 0° 对应的比较值（高电平 0.5ms），已按这只 SG-90 实测标定 */
 static const uint16_t SERVO_CCR_MIN = 500u;
 
@@ -66,39 +64,20 @@ void SystemClock_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-/* =====================================================================
- * 任务二（下位机 / slave）：串口中断接收 -> 状态机解析 -> PWM 驱动舵机
- *   帧格式：0xAA 0x55 angleH angleL XOR（5 字节，115200 8N1）
- *   舵机 PWM：TIM2_CH2(PA1)，50Hz（周期 20ms），0.5~2.4ms 对应 0~180°
- * ===================================================================== */
-
-/* 中断接收暂存：每次收到 1 个字节存到这里，再由回调函数取走 */
 static uint8_t s_rx_byte;
-
-/* 拼帧缓冲区：收满 5 字节即为一帧完整数据 */
 static uint8_t s_frame[5];
-
-/* 状态机状态：0=等帧头1，1=等帧头2，2~4=收数据字节 */
 static uint8_t s_idx = 0;
 
-/* 目标角度：中断里写入、主循环里读取，必须加 volatile 防止编译器优化 */
 volatile uint16_t g_target_angle = 90;
-
-/* 新帧标志：中断收到一帧有效数据后置 1，主循环处理完清 0 */
 volatile uint8_t  g_new_frame    = 0u;   
 
-/**
-  * @brief  设置舵机角度：把 0~180° 线性映射成 PWM 比较值并写入 CCR2
-  * @param  angle 目标角度，超过 180 自动限幅
-  * @note   ccr = 500 + angle * (2400-500) / 180，对应 0.5~2.4ms 高电平
-  */
 static void Servo_SetAngle(uint16_t angle)
 {
-	if(angle > ANGLE_MAX) angle = ANGLE_MAX;     /* 限幅，防止非法数据把舵机顶到限位 */
+	if(angle > ANGLE_MAX) angle = ANGLE_MAX;     /* 用 ANGLE_MAX 限幅 */
 	
-	uint16_t ccr = (uint16_t)(SERVO_CCR_MIN + (uint32_t)angle * (SERVO_CCR_MAX - SERVO_CCR_MIN) / ANGLE_MAX);
+	uint16_t ccr = (uint16_t)(SERVO_CCR_MIN + (uint32_t)angle * (SERVO_CCR_MAX - SERVO_CCR_MIN) / ANGLE_MAX);   /* 角度映射到 SERVO_CCR_MIN~SERVO_CCR_MAX */
 	
-	__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, ccr);   /* 写入比较寄存器，PA1 输出更新后的脉宽 */
+	__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, ccr);
 }
 /* USER CODE END 0 */
 
@@ -133,11 +112,8 @@ int main(void)
   MX_TIM2_Init();
   MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
-	/* 启动 TIM2 通道 2 的 PWM 输出（PA1，50Hz） */
 	HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_2);
-	/* 上电先让舵机回到中位 90° */
 	Servo_SetAngle(90);
-	/* 打开 USART1 中断接收：每收到 1 个字节触发一次回调 */
 	HAL_UART_Receive_IT(&huart1, &s_rx_byte, 1);
   /* USER CODE END 2 */ 
 
@@ -148,12 +124,11 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-		/* 主循环：检查新帧标志；有则更新舵机并翻转 LED */
 		if (g_new_frame)
 		{
-			g_new_frame = 0u;                            /* 清标志，避免同一帧被重复处理 */
-			Servo_SetAngle(g_target_angle);              /* 角度 -> CCR -> 更新 PWM */
-			HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_13);      /* 翻转 PC13 LED，指示收到一帧 */
+			g_new_frame = 0u;
+			Servo_SetAngle(g_target_angle);
+			HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_13);
 		}
   }
   /* USER CODE END 3 */
@@ -198,52 +173,42 @@ void SystemClock_Config(void)
 }
 
 /* USER CODE BEGIN 4 */
-/**
-  * @brief  串口接收完成回调（HAL 每收到 1 个字节调用一次）
-  * @param  huart 触发回调的串口句柄
-  * @note   用状态机逐字节拼帧：
-  *           状态 0：等帧头1（0xAA）
-  *           状态 1：等帧头2（0x55），若又收到 0xAA 则留在状态 1（处理 AA AA 55）
-  *           状态 2~4：依次收角度高字节、角度低字节、校验字节
-  *           收满 5 字节后做异或校验，通过则更新目标角度并置新帧标志
-  *         函数末尾必须重新调用 HAL_UART_Receive_IT（_IT 接收是一次性的）
-  */
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
-	if (huart->Instance != USART1) return;      /* 只处理 USART1 的中断 */
+	if (huart->Instance != USART1) return;
 	
-	uint8_t b = s_rx_byte;                      /* 取出刚收到的字节 */
+	uint8_t b = s_rx_byte;
 	
 	switch(s_idx)
 	{
 		case 0:
 			s_frame[0] = b;
-		  s_idx = (b == 0xAA) ? 1u : 0u;        /* 收到 0xAA 进入状态1，否则继续等帧头 */
+		  s_idx = (b == 0xAA) ? 1u : 0u;
 		  break;
 		
 		case 1:
 			s_frame[1] = b;
-		  if      (b == 0x55)s_idx = 2u;        /* 帧头 55 匹配，开始收数据 */
-		  else if (b == 0xAA)s_idx = 1u;        /* 又遇到 AA，当作新的帧头1 */
-		  else               s_idx = 0u;        /* 其他数据，复位重新找帧头 */
+		  if      (b == 0x55)s_idx = 2u;
+		  else if (b == 0xAA)s_idx = 1u;
+		  else               s_idx = 0u;
 		  break;
 		
 		default:
-			s_frame[s_idx++] = b;               /* 存入当前字节，状态前进一格 */
-		  if(s_idx >= 5u)                       /* 收满 5 字节，开始校验 */
+			s_frame[s_idx++] = b;
+		  if(s_idx >= 5u)
 			{
-				uint8_t sum = s_frame[0] ^ s_frame[1] ^ s_frame[2] ^ s_frame[3];   /* 重算校验值 */
-				if(sum == s_frame[4])           /* 校验通过，数据可信 */
+				uint8_t sum = s_frame[0] ^ s_frame[1] ^ s_frame[2] ^ s_frame[3];
+				if(sum == s_frame[4])
 				{
-					uint16_t a = ((uint16_t)s_frame[2] << 8) | s_frame[3];      /* 拼回 16 位角度 */
-					g_target_angle = (a > ANGLE_MAX) ? ANGLE_MAX : a;           /* 限幅后保存 */
-					g_new_frame = 1u;           /* 置新帧标志，交给主循环更新舵机 */
+					uint16_t a = ((uint16_t)s_frame[2] << 8) | s_frame[3];
+					g_target_angle = (a > ANGLE_MAX) ? ANGLE_MAX : a;   /* 用 ANGLE_MAX 限幅 */
+					g_new_frame = 1u;
 				}
-				s_idx = 0u;                     /* 无论校验是否通过都复位状态 */
+				s_idx = 0u;
 			}
 			break;
 		}
-	HAL_UART_Receive_IT(&huart1, &s_rx_byte, 1);    /* 重新挂起接收，否则只能收到第一帧 */
+	HAL_UART_Receive_IT(&huart1, &s_rx_byte, 1);
 }
 /* USER CODE END 4 */
 

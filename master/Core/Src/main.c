@@ -35,8 +35,6 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-/* ===== 任务二（上位机 / master）参数：原宏定义改为普通变量 ===== */
-
 /* ADC 满量程：12 位 ADC 的输出范围 0~4095 */
 static const uint32_t ADC_FULL_SCALE = 4095u;
 
@@ -66,29 +64,16 @@ void SystemClock_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-/* =====================================================================
- * 任务二（上位机 / master）：电位器 ADC -> 角度 -> 组帧 -> 串口发送
- *   帧格式：0xAA 0x55 angleH angleL XOR（5 字节，115200 8N1）
- *   每 20ms 发送一帧，使用 USART1（PA9=TX，PA10=RX）
- * ===================================================================== */
-
-/* 发送缓冲区：一帧 5 字节 */
 static uint8_t s_tx_buf[5];
 
-/**
-  * @brief  将角度按协议打包成 5 字节帧，并通过 USART1 发送出去
-  * @param  angle 角度（0~180）
-  * @note   帧格式：帧头 AA 55 + 角度高字节 + 角度低字节 + 异或校验
-  *         校验值 = 前 4 个字节依次按位异或
-  */
 static void Uart_SendAngle(uint16_t angle)
 {
-	s_tx_buf[0] = 0xAA;                                                   /* 帧头 1 */
-	s_tx_buf[1] = 0x55;                                                   /* 帧头 2 */
-	s_tx_buf[2] = (uint8_t)(angle >> 8);                                  /* 角度高字节 */
-	s_tx_buf[3] = (uint8_t)(angle & 0xFFu);                               /* 角度低字节 */
-	s_tx_buf[4] = s_tx_buf[0] ^ s_tx_buf[1] ^ s_tx_buf[2] ^ s_tx_buf[3];  /* 异或校验 */
-	HAL_UART_Transmit(&huart1, s_tx_buf, 5u, 10u);                        /* 阻塞发送 5 字节，超时 10ms */
+	s_tx_buf[0] = 0xAA;
+	s_tx_buf[1] = 0x55;
+	s_tx_buf[2] = (uint8_t)(angle >> 8);
+	s_tx_buf[3] = (uint8_t)(angle & 0xFFu);
+	s_tx_buf[4] = s_tx_buf[0] ^ s_tx_buf[1] ^ s_tx_buf[2] ^ s_tx_buf[3];
+	HAL_UART_Transmit(&huart1, s_tx_buf, 5u, 10u);
 }
 /* USER CODE END 0 */
 
@@ -123,9 +108,7 @@ int main(void)
   MX_ADC1_Init();
   MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
-	/* ADC 自校准：消除 ADC 内部偏移误差（上电执行一次） */
 	HAL_ADCEx_Calibration_Start(&hadc1);
-	/* 启动 ADC：连续转换模式，持续读取 PA0 上的电位器电压 */
 	HAL_ADC_Start(&hadc1);
   /* USER CODE END 2 */
 
@@ -136,15 +119,14 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-		/* 时间戳轮询：每 20ms 发送一帧，不使用 HAL_Delay 以免卡住主循环 */
-		static uint32_t s_last = 0u;                    /* 上次发送时刻（静态变量，跨循环保持） */
-		uint32_t now = HAL_GetTick();                   /* 当前时间，单位 ms */
+		static uint32_t s_last = 0u;
+		uint32_t now = HAL_GetTick();
 
-		if((now - s_last) >= SEND_PERIOD_MS)            /* 用差值比较，避免 uint32 溢出 */
+		if((now - s_last) >= SEND_PERIOD_MS)            /* 到达 SEND_PERIOD_MS 才发送 */
 		{
 			s_last = now;
-			uint32_t raw = HAL_ADC_GetValue(&hadc1);                            /* 读取 ADC 原始值 0~4095 */
-			Uart_SendAngle((uint16_t)(raw * ANGLE_MAX / ADC_FULL_SCALE));       /* 映射为角度并发送 */
+			uint32_t raw = HAL_ADC_GetValue(&hadc1);
+			Uart_SendAngle((uint16_t)(raw * ANGLE_MAX / ADC_FULL_SCALE));       /* ANGLE_MAX / ADC_FULL_SCALE：0~4095 映射为 0~180 */
 		}
   }
   /* USER CODE END 3 */
